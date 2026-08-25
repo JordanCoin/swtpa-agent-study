@@ -8,10 +8,13 @@ import type {
   DiagnosticSession,
   ExamLevel,
   PlanStep,
+  Prescription,
+  PrescriptionWeek,
   Progress,
   Question,
   Readiness,
   ReadinessBand,
+  Reasoning,
   WeakArea,
 } from './types';
 import { CATEGORIES } from './types';
@@ -85,6 +88,99 @@ function summaryFor(band: ReadinessBand, provisional: boolean): string {
   }
 }
 
+/** Per week coaching copy, one entry per content area plus a mixed block. */
+const WEEK_COPY: Record<Category | 'Mixed review', { goal: string; sessions: string[] }> = {
+  'Human Development and Diversity': {
+    goal: 'Know what is expected at each life stage well enough that you can spot what is not.',
+    sessions: [
+      'Build the developmental timeline by hand, stage by stage, without notes',
+      'Practice set: items asking what is normal for an age',
+      'Practice set: mixed development items, review every miss out loud',
+    ],
+  },
+  'Assessment and Diagnosis': {
+    goal: 'Separate the look alike diagnoses on the details that actually decide them, especially duration.',
+    sessions: [
+      'Write out duration thresholds for the trauma and mood clusters from memory',
+      'Practice set: paired items that differ only by time elapsed',
+      'Practice set: mixed diagnosis items under a timer',
+    ],
+  },
+  'Interventions and Case Management': {
+    goal: 'Answer FIRST and NEXT questions by priority rather than by instinct.',
+    sessions: [
+      'Review the priority hierarchy: safety, then basic needs, then treatment',
+      'Practice set: FIRST and NEXT items, saying your reason before you look',
+      'Practice set: mixed intervention items, note every item you rushed',
+    ],
+  },
+  'Professional Ethics and Values': {
+    goal: 'Name the standard that drives the answer before you choose one.',
+    sessions: [
+      'Review confidentiality limits, dual relationships, and informed consent',
+      'Practice set: ethics items, naming the standard for each before answering',
+      'Practice set: mixed ethics and boundary items',
+    ],
+  },
+  'Mixed review': {
+    goal: 'Hold everything at once, which is what the exam actually asks of you.',
+    sessions: [
+      'Mixed practice set across all content areas',
+      'Re-work every item you have missed so far, from memory first',
+      'Timed block, no pausing, to build stamina',
+    ],
+  },
+};
+
+/* ----------------------------- date helpers ---------------------------- */
+
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function addDays(d: Date, n: number): Date {
+  const out = new Date(d);
+  out.setDate(out.getDate() + n);
+  return out;
+}
+
+function toISODate(d: Date): string {
+  const m = `${d.getMonth() + 1}`.padStart(2, '0');
+  const day = `${d.getDate()}`.padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+/**
+ * Parse an exam date the agent supplies. Accepts YYYY-MM-DD, which is what a
+ * calendar integration will hand over, and falls back to anything Date can
+ * parse. Local midnight either way, so a timezone never shifts the date by one.
+ */
+function parseExamDate(raw: string): Date {
+  const trimmed = raw.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (iso) {
+    const [, y, m, d] = iso;
+    const date = new Date(Number(y), Number(m) - 1, Number(d));
+    if (
+      date.getFullYear() !== Number(y) ||
+      date.getMonth() !== Number(m) - 1 ||
+      date.getDate() !== Number(d)
+    ) {
+      throw new Error(`"${raw}" is not a real calendar date.`);
+    }
+    return date;
+  }
+  const loose = new Date(trimmed);
+  if (Number.isNaN(loose.getTime())) {
+    throw new Error(
+      `Could not read "${raw}" as a date. Use YYYY-MM-DD, for example 2026-11-14.`,
+    );
+  }
+  return startOfDay(loose);
+}
+
+const MAX_WEEKS = 8;
+
 let counter = 0;
 function newSessionId(): string {
   counter += 1;
@@ -115,7 +211,11 @@ export class MockProvider implements DiagnosticProvider {
 
   private byId(id: string): AnsweredQuestion {
     const found = SAMPLE_QUESTIONS.find((q) => q.id === id);
-    if (!found) throw new Error(`Unknown question: ${id}`);
+    if (!found) {
+      throw new Error(
+        `Unknown question id "${id}". Use an id returned by get_current_question or quiz_me.`,
+      );
+    }
     return found;
   }
 
@@ -314,6 +414,118 @@ export class MockProvider implements DiagnosticProvider {
       correct: q.correct === choice,
       correctChoice: q.correct,
       explanation: q.explanation,
+    };
+  }
+
+  async getStudyPrescription(input: {
+    examDate: string;
+    weakAreas: Category[];
+    today?: Date;
+  }): Promise<Prescription> {
+    const exam = parseExamDate(input.examDate);
+    const today = startOfDay(input.today ?? new Date());
+    const examISO = toISODate(exam);
+    const daysUntilExam = Math.round((exam.getTime() - today.getTime()) / 86_400_000);
+    const basedOn = input.weakAreas.length ? input.weakAreas : [...CATEGORIES];
+
+    if (daysUntilExam < 0) {
+      const daysAgo = Math.abs(daysUntilExam);
+      return {
+        status: 'past',
+        examDate: examISO,
+        daysUntilExam,
+        weeks: [],
+        totalHours: 0,
+        headline: `That date was ${daysAgo} day${daysAgo === 1 ? '' : 's'} ago, so there is nothing to count down to.`,
+        note: 'Ask whether they already sat the exam and how it went, or whether they have rescheduled. Call get_study_prescription again with the new date and a plan will be built from it.',
+        basedOn,
+      };
+    }
+
+    if (daysUntilExam === 0) {
+      return {
+        status: 'exam_today',
+        examDate: examISO,
+        daysUntilExam,
+        weeks: [],
+        totalHours: 0,
+        headline: 'The exam is today. There is no plan left to run.',
+        note: 'Do not start new content today. Light review of their own notes, food, and getting to the test center unhurried will do more than cramming. Wish them well and offer to debrief afterward.',
+        basedOn,
+      };
+    }
+
+    const weekCount = Math.max(1, Math.min(MAX_WEEKS, Math.ceil(daysUntilExam / 7)));
+    const intensiveHours = daysUntilExam <= 10 ? 7 : daysUntilExam <= 21 ? 6 : 4;
+
+    const weeks: PrescriptionWeek[] = [];
+    for (let i = 0; i < weekCount; i += 1) {
+      const start = addDays(today, i * 7);
+      const rawEnd = addDays(start, 6);
+      const end = rawEnd.getTime() > exam.getTime() ? exam : rawEnd;
+      const isFinal = i === weekCount - 1;
+
+      // The last week of a multi week plan always tapers into simulation.
+      const focus: Category | 'Mixed review' =
+        isFinal && weekCount > 1 ? 'Mixed review' : (basedOn[i] ?? 'Mixed review');
+      const copy = WEEK_COPY[focus];
+
+      weeks.push({
+        weekNumber: i + 1,
+        startDate: toISODate(start),
+        endDate: toISODate(end),
+        focus,
+        goal:
+          isFinal && weekCount > 1
+            ? 'Taper. Consolidate what you already know and build stamina rather than adding content.'
+            : copy.goal,
+        sessions:
+          isFinal && weekCount > 1
+            ? [
+                'One timed full length practice test, no pausing',
+                'Review only the items you missed, and only the reasoning',
+                'Stop studying new content 48 hours out',
+              ]
+            : copy.sessions,
+        targetHours: isFinal && weekCount > 1 ? 3 : intensiveHours,
+      });
+    }
+
+    const totalHours = weeks.reduce((sum, w) => sum + w.targetHours, 0);
+    const weeksOut = Math.ceil(daysUntilExam / 7);
+    const note =
+      weeksOut > MAX_WEEKS
+        ? `The exam is ${weeksOut} weeks out, which is more runway than a plan can usefully cover. This is the first ${MAX_WEEKS} weeks. Re-run the diagnostic and ask for a fresh prescription about ${MAX_WEEKS} weeks before the date.`
+        : null;
+
+    return {
+      status: 'ok',
+      examDate: examISO,
+      daysUntilExam,
+      weeks,
+      totalHours,
+      headline: `${daysUntilExam} day${daysUntilExam === 1 ? '' : 's'} until the exam, which is ${weeks.length} working week${weeks.length === 1 ? '' : 's'} at about ${Math.round(totalHours / weeks.length)} hours a week.`,
+      note,
+      basedOn,
+    };
+  }
+
+  async explainReasoning(questionId: string, answer: Choice): Promise<Reasoning> {
+    const q = this.byId(questionId);
+    const wasCorrect = q.correct === answer;
+    return {
+      questionId: q.id,
+      category: q.category,
+      stem: q.stem,
+      answer,
+      correctChoice: q.correct,
+      wasCorrect,
+      testingPoint: q.testingPoint,
+      whyCorrect: q.optionRationales[q.correct],
+      whyTempting: wasCorrect ? null : q.optionRationales[answer],
+      commonTrap: wasCorrect
+        ? { choice: q.commonTrap, rationale: q.optionRationales[q.commonTrap] }
+        : null,
     };
   }
 }
