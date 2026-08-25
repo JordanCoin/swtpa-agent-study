@@ -1,10 +1,15 @@
 # Study With Your Agent
 
+**Live: [swtpa-agent-study.vercel.app](https://swtpa-agent-study.vercel.app)**
+
 A social work licensure readiness diagnostic built for two different agents, on
 [WebMCP](https://github.com/webmachinelearning/webmcp).
 
 Built for the OpenAI WebMCP Challenge (September 2026) by
 [Social Work Test Prep Academy](https://socialworktestprepacademy.com).
+
+Open it in any browser and the Agent Console drives every tool by hand. Open it in a browser that
+exposes `document.modelContext` and your own agent drives them instead.
 
 ## Two agents, one page
 

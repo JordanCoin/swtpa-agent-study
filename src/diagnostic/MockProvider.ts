@@ -16,8 +16,9 @@ import type {
   ReadinessBand,
   Reasoning,
   WeakArea,
+  WeekTheme,
 } from './types';
-import { CATEGORIES } from './types';
+import { CATEGORIES, ROTATING_THEMES } from './types';
 
 interface AnswerRow {
   questionId: string;
@@ -88,8 +89,8 @@ function summaryFor(band: ReadinessBand, provisional: boolean): string {
   }
 }
 
-/** Per week coaching copy, one entry per content area plus a mixed block. */
-const WEEK_COPY: Record<Category | 'Mixed review', { goal: string; sessions: string[] }> = {
+/** Per week coaching copy, one entry per content area. */
+const WEEK_COPY: Record<Category, { goal: string; sessions: string[] }> = {
   'Human Development and Diversity': {
     goal: 'Know what is expected at each life stage well enough that you can spot what is not.',
     sessions: [
@@ -122,14 +123,60 @@ const WEEK_COPY: Record<Category | 'Mixed review', { goal: string; sessions: str
       'Practice set: mixed ethics and boundary items',
     ],
   },
-  'Mixed review': {
-    goal: 'Hold everything at once, which is what the exam actually asks of you.',
+};
+
+/**
+ * Copy for the weeks after every weak area has had one of its own.
+ *
+ * These rotate. Three consecutive weeks all labelled "mixed review" is not a
+ * plan, it is the absence of one, and a learner reading it has no idea what to
+ * do differently on the Tuesday of week six. Each theme names a different mode
+ * of work, and the deep dive points back at whichever area came out weakest.
+ */
+const THEME_COPY: Record<
+  WeekTheme,
+  (weakest: Category) => { goal: string; sessions: string[] }
+> = {
+  'Weakest area deep dive': (weakest) => ({
+    goal: `Go back at ${weakest} properly, now that you have seen the rest. This is the area most likely to cost you the exam.`,
     sessions: [
-      'Mixed practice set across all content areas',
-      'Re-work every item you have missed so far, from memory first',
-      'Timed block, no pausing, to build stamina',
+      `Re-read your ${weakest} notes and rewrite them shorter, from memory`,
+      `Practice set: ${weakest} only, untimed, explaining every choice out loud`,
+      `Practice set: ${weakest} only, timed, then compare where speed changed your answers`,
     ],
-  },
+  }),
+  'Timed mixed sets': () => ({
+    goal: 'Build speed and stamina across all content areas at once, which is the condition the real exam creates.',
+    sessions: [
+      'Timed mixed set, all content areas, no pausing and no lookups',
+      'Timed mixed set, then mark every item where you changed your first answer',
+      'Review only the changed answers and work out which instinct was right',
+    ],
+  }),
+  'Flashcard consolidation': () => ({
+    goal: 'Move the facts you keep re-looking up into recall, so working memory is free for the reasoning.',
+    sessions: [
+      'Build cards for every duration threshold, criteria set, and ethical standard you have missed',
+      'Two short recall passes, morning and evening, rather than one long session',
+      'Retire the cards you get right three times running and add new ones from this week',
+    ],
+  }),
+  'Second pass on missed items': () => ({
+    goal: 'Return to everything you have gotten wrong so far and find out whether you actually fixed it or just read the explanation.',
+    sessions: [
+      'Re-answer every item you have missed, from memory, before reading any explanation',
+      'Sort the second-pass misses into knowledge gaps and reading errors',
+      'Drill the knowledge gaps; for reading errors, practice underlining what the question asks',
+    ],
+  }),
+  'Timed simulation and taper': () => ({
+    goal: 'Taper. Consolidate what you already know and build stamina rather than adding content.',
+    sessions: [
+      'One timed full length practice test, no pausing',
+      'Review only the items you missed, and only the reasoning',
+      'Stop studying new content 48 hours out',
+    ],
+  }),
 };
 
 /* ----------------------------- date helpers ---------------------------- */
@@ -463,31 +510,36 @@ export class MockProvider implements DiagnosticProvider {
       const start = addDays(today, i * 7);
       const rawEnd = addDays(start, 6);
       const end = rawEnd.getTime() > exam.getTime() ? exam : rawEnd;
-      const isFinal = i === weekCount - 1;
-
       // The last week of a multi week plan always tapers into simulation.
-      const focus: Category | 'Mixed review' =
-        isFinal && weekCount > 1 ? 'Mixed review' : (basedOn[i] ?? 'Mixed review');
-      const copy = WEEK_COPY[focus];
+      const isTaperWeek = i === weekCount - 1 && weekCount > 1;
+      const weakest = basedOn[0];
+
+      let focus: Category | WeekTheme;
+      let copy: { goal: string; sessions: string[] };
+      let targetHours = intensiveHours;
+
+      if (isTaperWeek) {
+        focus = 'Timed simulation and taper';
+        copy = THEME_COPY[focus](weakest);
+        targetHours = 3;
+      } else if (i < basedOn.length) {
+        // One week per weak content area, weakest first.
+        focus = basedOn[i];
+        copy = WEEK_COPY[focus];
+      } else {
+        // Past the weak areas, rotate modes of work rather than repeating.
+        focus = ROTATING_THEMES[(i - basedOn.length) % ROTATING_THEMES.length];
+        copy = THEME_COPY[focus](weakest);
+      }
 
       weeks.push({
         weekNumber: i + 1,
         startDate: toISODate(start),
         endDate: toISODate(end),
         focus,
-        goal:
-          isFinal && weekCount > 1
-            ? 'Taper. Consolidate what you already know and build stamina rather than adding content.'
-            : copy.goal,
-        sessions:
-          isFinal && weekCount > 1
-            ? [
-                'One timed full length practice test, no pausing',
-                'Review only the items you missed, and only the reasoning',
-                'Stop studying new content 48 hours out',
-              ]
-            : copy.sessions,
-        targetHours: isFinal && weekCount > 1 ? 3 : intensiveHours,
+        goal: copy.goal,
+        sessions: copy.sessions,
+        targetHours,
       });
     }
 

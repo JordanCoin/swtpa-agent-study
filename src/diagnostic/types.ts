@@ -77,12 +77,31 @@ export interface Reasoning {
 
 export type PrescriptionStatus = 'ok' | 'exam_today' | 'past';
 
+/**
+ * Themes for the weeks after every weak content area has had its own week.
+ * They rotate rather than repeating, because "mixed review" three weeks running
+ * is not a plan, it is a gap in one.
+ */
+export type WeekTheme =
+  | 'Weakest area deep dive'
+  | 'Timed mixed sets'
+  | 'Flashcard consolidation'
+  | 'Second pass on missed items'
+  | 'Timed simulation and taper';
+
+export const ROTATING_THEMES: WeekTheme[] = [
+  'Weakest area deep dive',
+  'Timed mixed sets',
+  'Flashcard consolidation',
+  'Second pass on missed items',
+];
+
 export interface PrescriptionWeek {
   weekNumber: number;
   /** ISO date, YYYY-MM-DD. */
   startDate: string;
   endDate: string;
-  focus: Category | 'Mixed review';
+  focus: Category | WeekTheme;
   goal: string;
   sessions: string[];
   targetHours: number;
