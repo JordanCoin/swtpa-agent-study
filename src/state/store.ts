@@ -1,0 +1,110 @@
+import { useSyncExternalStore } from 'react';
+import type {
+  AnswerResult,
+  Choice,
+  DiagnosticSession,
+  PlanStep,
+  Question,
+  Readiness,
+  WeakArea,
+} from '../diagnostic/types';
+
+export interface ActivityEntry {
+  id: number;
+  tool: string;
+  detail: string;
+  ok: boolean;
+  at: number;
+}
+
+export interface PracticeState {
+  question: Question;
+  choice: Choice | null;
+  correctChoice: Choice | null;
+  explanation: string | null;
+  correct: boolean | null;
+}
+
+export interface AppState {
+  /** True once a WebMCP host has been detected on this page. */
+  agentPresent: boolean;
+  /** Names of the tools successfully registered with document.modelContext. */
+  registeredTools: string[];
+  session: DiagnosticSession | null;
+  /** The question awaiting an answer. */
+  question: Question | null;
+  /**
+   * The question just answered, held on screen with its explanation until the
+   * agent (or the human) asks for the next one.
+   */
+  reviewQuestion: Question | null;
+  lastResult: AnswerResult | null;
+  readiness: Readiness | null;
+  weakAreas: WeakArea[];
+  plan: PlanStep[];
+  practice: PracticeState | null;
+  activity: ActivityEntry[];
+  /** Name of the tool currently executing, for the "agent is working" affordance. */
+  runningTool: string | null;
+}
+
+const initialState: AppState = {
+  agentPresent: false,
+  registeredTools: [],
+  session: null,
+  question: null,
+  reviewQuestion: null,
+  lastResult: null,
+  readiness: null,
+  weakAreas: [],
+  plan: [],
+  practice: null,
+  activity: [],
+  runningTool: null,
+};
+
+let state: AppState = initialState;
+const listeners = new Set<() => void>();
+let activityId = 0;
+
+function emit() {
+  for (const l of listeners) l();
+}
+
+export const store = {
+  getState(): AppState {
+    return state;
+  },
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  set(patch: Partial<AppState>) {
+    state = { ...state, ...patch };
+    emit();
+  },
+  /**
+   * Append to the activity feed. This is what makes the demo legible: every
+   * tool call the agent makes shows up on the page as it happens.
+   */
+  logActivity(tool: string, detail: string, ok = true) {
+    activityId += 1;
+    const entry: ActivityEntry = { id: activityId, tool, detail, ok, at: Date.now() };
+    state = { ...state, activity: [entry, ...state.activity].slice(0, 40) };
+    emit();
+  },
+  setRunningTool(tool: string | null) {
+    state = { ...state, runningTool: tool };
+    emit();
+  },
+  reset() {
+    state = { ...initialState, agentPresent: state.agentPresent, registeredTools: state.registeredTools };
+    emit();
+  },
+};
+
+export function useAppState(): AppState {
+  return useSyncExternalStore(store.subscribe, store.getState, store.getState);
+}
