@@ -47,6 +47,57 @@ export interface Question {
 export interface AnsweredQuestion extends Question {
   correct: Choice;
   explanation: string;
+  /** What the item is actually testing, said plainly. */
+  testingPoint: string;
+  /** The distractor most candidates fall for, surfaced when the learner was right. */
+  commonTrap: Choice;
+  /**
+   * Per option tutoring rationale. For the keyed option, why it holds. For each
+   * distractor, why it pulls people in and where it breaks.
+   */
+  optionRationales: Record<Choice, string>;
+}
+
+/** The tutoring breakdown returned by explain_reasoning. */
+export interface Reasoning {
+  questionId: string;
+  category: Category;
+  stem: string;
+  answer: Choice;
+  correctChoice: Choice;
+  wasCorrect: boolean;
+  testingPoint: string;
+  /** Why the keyed option is the keyed option. */
+  whyCorrect: string;
+  /** Why the answer given is tempting, and where it breaks. Null when they were right. */
+  whyTempting: string | null;
+  /** The distractor most people fall for, offered when the learner was right. */
+  commonTrap: { choice: Choice; rationale: string } | null;
+}
+
+export type PrescriptionStatus = 'ok' | 'exam_today' | 'past';
+
+export interface PrescriptionWeek {
+  weekNumber: number;
+  /** ISO date, YYYY-MM-DD. */
+  startDate: string;
+  endDate: string;
+  focus: Category | 'Mixed review';
+  goal: string;
+  sessions: string[];
+  targetHours: number;
+}
+
+export interface Prescription {
+  status: PrescriptionStatus;
+  examDate: string;
+  daysUntilExam: number;
+  weeks: PrescriptionWeek[];
+  totalHours: number;
+  /** Plain language framing the agent should say out loud. */
+  headline: string;
+  note: string | null;
+  basedOn: Category[];
 }
 
 export interface DiagnosticSession {

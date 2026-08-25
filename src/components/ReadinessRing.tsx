@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { shortDate } from '../state/persistence';
 import { useAppState } from '../state/store';
 
 const SIZE = 148;
@@ -17,7 +18,7 @@ const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
  * This is the part that lands.
  */
 export function ReadinessRing() {
-  const { readiness } = useAppState();
+  const { readiness, previousVisit, restoredFromLastVisit } = useAppState();
   const target = readiness?.score ?? 0;
   const [displayed, setDisplayed] = useState(0);
   const fromRef = useRef(0);
@@ -50,6 +51,12 @@ export function ReadinessRing() {
 
   const measured = readiness !== null;
   const offset = CIRCUMFERENCE * (1 - displayed / 100);
+
+  const previousScore = previousVisit?.readiness?.score ?? null;
+  const delta =
+    measured && !restoredFromLastVisit && previousScore !== null
+      ? target - previousScore
+      : null;
 
   return (
     <section className="panel">
@@ -93,6 +100,23 @@ export function ReadinessRing() {
                 {readiness.provisional ? ' (early read)' : ''}
               </h3>
               <p className="ring__summary">{readiness.summary}</p>
+              {delta !== null && previousVisit && (
+                <p
+                  className={`since${delta > 0 ? ' since--up' : delta < 0 ? ' since--down' : ''}`}
+                >
+                  {delta > 0
+                    ? `Up ${delta} since your last visit on ${shortDate(previousVisit.at)}`
+                    : delta < 0
+                      ? `Down ${Math.abs(delta)} since your last visit on ${shortDate(previousVisit.at)}`
+                      : `Unchanged since your last visit on ${shortDate(previousVisit.at)}`}
+                </p>
+              )}
+              {restoredFromLastVisit && previousVisit && (
+                <p className="since">
+                  Carried over from your last visit on {shortDate(previousVisit.at)}. Start a
+                  new diagnostic to update it.
+                </p>
+              )}
             </>
           ) : (
             <p className="empty">

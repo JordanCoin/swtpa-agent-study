@@ -1,6 +1,8 @@
+import { PROGRAM_FACTS } from '../data/programFacts';
 import { provider } from '../diagnostic';
 import type { Category, Choice, ExamLevel, Question } from '../diagnostic/types';
 import { CATEGORIES, CHOICES, EXAM_LEVELS } from '../diagnostic/types';
+import { persistNow, shortDate } from '../state/persistence';
 import { store } from '../state/store';
 import type { ToolDescriptor, ToolResponse } from './types';
 import { errorResponse, textResponse } from './types';
@@ -74,6 +76,9 @@ async function startDiagnostic(args: Record<string, unknown>): Promise<ToolRespo
     weakAreas: [],
     plan: [],
     practice: null,
+    prescription: null,
+    reasoning: null,
+    restoredFromLastVisit: false,
   });
   store.logActivity('start_diagnostic', `Started a ${examLevel} diagnostic`);
   return textResponse(
@@ -121,6 +126,7 @@ async function submitAnswer(args: Record<string, unknown>): Promise<ToolResponse
     `${choice} was ${result.correct ? 'correct' : `incorrect, key was ${result.correctChoice}`}`,
     result.correct,
   );
+  persistNow();
 
   const verdict = result.correct
     ? `Correct. ${choice} is the keyed answer.`
@@ -135,14 +141,68 @@ async function submitAnswer(args: Record<string, unknown>): Promise<ToolResponse
   );
 }
 
+/**
+ * Readiness is the KPI the agent manages over time, so this tool answers in two
+ * modes. With a live diagnostic it reports the current number and how far it has
+ * moved since the last visit. With no diagnostic running but a stored history it
+ * reports what it knew last time rather than refusing, which is what makes a
+ * returning agent useful instead of amnesiac.
+ */
 async function getReadiness(): Promise<ToolResponse> {
-  const sessionId = requireSessionId();
-  const readiness = await provider.getReadiness(sessionId);
-  store.set({ readiness });
-  store.logActivity('get_readiness', `Readiness ${readiness.score}, band ${readiness.band}`);
+  const { session, previousVisit } = store.getState();
+  const previous = previousVisit?.readiness ?? null;
+
+  if (!session) {
+    if (previous && previousVisit) {
+      const when = shortDate(previousVisit.at);
+      store.logActivity('get_readiness', `Recalled ${previous.score} from ${when}`);
+      return textResponse(
+        `No diagnostic is running right now, but this learner has been here before. As of ${when} their readiness was ${previous.score} out of 100, in the "${previous.band}" band, from ${previous.answered} of ${previous.total} questions.\n\nCall start_diagnostic to re-measure and find out whether that number has moved.`,
+        {
+          ...previous,
+          live: false,
+          source: 'last_visit',
+          lastVisitAt: previousVisit.at,
+          history: previousVisit.history,
+        },
+      );
+    }
+    throw new Error(
+      'No diagnostic is running and nothing is stored from a previous visit. Call start_diagnostic with an exam level first.',
+    );
+  }
+
+  const readiness = await provider.getReadiness(session.sessionId);
+  store.set({ readiness, restoredFromLastVisit: false });
+
+  const delta = previous ? readiness.score - previous.score : null;
+  let movement: string;
+  if (delta === null || !previousVisit) {
+    movement = 'This is the first readiness measurement stored for this learner.';
+  } else if (delta > 0) {
+    movement = `Up ${delta} from ${previous?.score} on ${shortDate(previousVisit.at)}.`;
+  } else if (delta < 0) {
+    movement = `Down ${Math.abs(delta)} from ${previous?.score} on ${shortDate(previousVisit.at)}.`;
+  } else {
+    movement = `Unchanged from ${shortDate(previousVisit.at)}, still ${readiness.score}.`;
+  }
+
+  store.logActivity(
+    'get_readiness',
+    `Readiness ${readiness.score}, band ${readiness.band}${delta !== null && delta !== 0 ? ` (${delta > 0 ? '+' : ''}${delta})` : ''}`,
+  );
+  persistNow();
+
   return textResponse(
-    `Readiness is ${readiness.score} out of 100, which is the "${readiness.band}" band, based on ${readiness.answered} of ${readiness.total} questions.${readiness.provisional ? ' This is a provisional read.' : ''}\n\n${readiness.summary}\n\nThe ring on the page is counting up to this number now.`,
-    readiness,
+    `Readiness is ${readiness.score} out of 100, which is the "${readiness.band}" band, based on ${readiness.answered} of ${readiness.total} questions.${readiness.provisional ? ' This is a provisional read.' : ''}\n\n${movement}\n\n${readiness.summary}\n\nThe ring on the page is counting up to this number now.`,
+    {
+      ...readiness,
+      live: true,
+      delta,
+      previous,
+      lastVisitAt: previousVisit?.at ?? null,
+      history: previousVisit?.history ?? [],
+    },
   );
 }
 
@@ -151,6 +211,7 @@ async function getWeakAreas(): Promise<ToolResponse> {
   const weakAreas = await provider.getWeakAreas(sessionId);
   store.set({ weakAreas });
   store.logActivity('get_weak_areas', `${weakAreas.length} area(s) scored`);
+  persistNow();
   if (weakAreas.length === 0) {
     return textResponse(
       'No content area has been attempted yet, so there is nothing to rank. Answer some questions first.',
@@ -171,6 +232,7 @@ async function buildStudyPlan(): Promise<ToolResponse> {
   const plan = await provider.buildStudyPlan(sessionId);
   store.set({ plan });
   store.logActivity('build_study_plan', `${plan.length} step plan assembled`);
+  persistNow();
   const lines = plan
     .map((s) => `${s.order}. ${s.title} (${s.category}, about ${s.estimatedMinutes} min)\n   ${s.action}`)
     .join('\n');
@@ -228,6 +290,141 @@ async function submitPracticeAnswer(args: Record<string, unknown>): Promise<Tool
   );
 }
 
+/**
+ * Resolve which content areas a prescription should be built around.
+ *
+ * Precedence: what the agent explicitly passed, then what this session or the
+ * last visit measured, then nothing (the provider falls back to all areas).
+ * Agent supplied names are matched loosely, because an agent carrying context
+ * from a conversation will not always spell a category exactly.
+ */
+function resolveWeakAreas(args: Record<string, unknown>): {
+  areas: Category[];
+  ignored: string[];
+} {
+  const raw = args.weakAreas;
+  if (Array.isArray(raw) && raw.length > 0) {
+    const areas: Category[] = [];
+    const ignored: string[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== 'string') {
+        ignored.push(String(entry));
+        continue;
+      }
+      const match = CATEGORIES.find(
+        (c) => c.toLowerCase() === entry.trim().toLowerCase(),
+      );
+      if (match) {
+        if (!areas.includes(match)) areas.push(match);
+      } else {
+        ignored.push(entry);
+      }
+    }
+    if (areas.length === 0) {
+      throw new Error(
+        `None of the weakAreas given match a content area. Valid areas: ${CATEGORIES.join(', ')}.`,
+      );
+    }
+    return { areas, ignored };
+  }
+  return { areas: store.getState().weakAreas.map((w) => w.category), ignored: [] };
+}
+
+async function getStudyPrescription(args: Record<string, unknown>): Promise<ToolResponse> {
+  const examDate = args.examDate;
+  if (typeof examDate !== 'string' || examDate.trim() === '') {
+    throw new Error(
+      'Missing "examDate". Pass the date the learner sits the exam as YYYY-MM-DD, for example 2026-11-14.',
+    );
+  }
+  const { areas, ignored } = resolveWeakAreas(args);
+  const prescription = await provider.getStudyPrescription({ examDate, weakAreas: areas });
+  store.set({ prescription });
+  store.logActivity(
+    'get_study_prescription',
+    prescription.status === 'ok'
+      ? `${prescription.weeks.length} week plan to ${prescription.examDate}`
+      : `Exam date ${prescription.examDate} (${prescription.status.replace('_', ' ')})`,
+    prescription.status === 'ok',
+  );
+
+  if (prescription.status !== 'ok') {
+    return textResponse(`${prescription.headline}\n\n${prescription.note ?? ''}`.trim(), prescription);
+  }
+
+  const weekLines = prescription.weeks
+    .map(
+      (w) =>
+        `Week ${w.weekNumber} (${w.startDate} to ${w.endDate}) focus: ${w.focus}, about ${w.targetHours} hours\n   Goal: ${w.goal}\n   ${w.sessions.map((s) => `- ${s}`).join('\n   ')}`,
+    )
+    .join('\n\n');
+
+  const extras = [
+    ignored.length ? `Ignored, not a content area: ${ignored.join(', ')}.` : null,
+    prescription.note,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return textResponse(
+    `${prescription.headline}\n\nBuilt around: ${prescription.basedOn.join(', ')}.\n\n${weekLines}\n\nThe dated plan is on the page now.${extras ? `\n\n${extras}` : ''}`,
+    prescription,
+  );
+}
+
+async function explainReasoning(args: Record<string, unknown>): Promise<ToolResponse> {
+  const questionId = args.questionId;
+  if (typeof questionId !== 'string' || questionId.trim() === '') {
+    throw new Error(
+      'Missing "questionId". Use the id returned by get_current_question, submit_answer, or quiz_me.',
+    );
+  }
+  const answer = readEnum<Choice>(args, 'answer', CHOICES);
+  const reasoning = await provider.explainReasoning(questionId.trim(), answer);
+  store.set({ reasoning });
+  store.logActivity(
+    'explain_reasoning',
+    `${reasoning.questionId}, answer ${answer}${reasoning.wasCorrect ? ' (correct)' : ''}`,
+  );
+
+  const parts = [
+    `What this item is testing: ${reasoning.testingPoint}`,
+    `Why ${reasoning.correctChoice} is the keyed answer: ${reasoning.whyCorrect}`,
+  ];
+  if (reasoning.whyTempting) {
+    parts.push(`Why ${answer} pulled you in, and where it breaks: ${reasoning.whyTempting}`);
+  }
+  if (reasoning.commonTrap) {
+    parts.push(
+      `You had this right. The distractor most candidates fall for is ${reasoning.commonTrap.choice}: ${reasoning.commonTrap.rationale}`,
+    );
+  }
+
+  return textResponse(parts.join('\n\n'), reasoning);
+}
+
+/**
+ * Written for the second agent in the story: not the learner's coach, but a
+ * shopping agent sent to evaluate exam prep options. It can test the product
+ * through the other tools, then pull verifiable facts from this one.
+ */
+async function getProgramFacts(): Promise<ToolResponse> {
+  store.logActivity('get_program_facts', 'Program facts returned to the agent');
+  const f = PROGRAM_FACTS;
+  const text = [
+    `${f.product}. ${f.whatItIs}`,
+    `Exam levels covered: ${f.examLevels.join(', ')}.`,
+    `Price: ${f.pricing.amountUSD} US dollars, ${f.pricing.model}, not a subscription. ${f.pricing.whatUntilYouPassMeans}`,
+    `Trial: ${f.trial.days} days free. ${f.trial.note}`,
+    `Platforms: ${f.platforms.join(' and ')}.`,
+    `Approach:\n${f.approach.map((a) => `- ${a}`).join('\n')}`,
+    `About this page: ${f.demoDisclosure}`,
+    f.trademark,
+    f.sourceNote,
+  ].join('\n\n');
+  return textResponse(text, f);
+}
+
 /* ------------------------------------------------------------------ */
 /* Descriptors                                                         */
 /* ------------------------------------------------------------------ */
@@ -281,7 +478,7 @@ const RAW_TOOLS: ToolDescriptor[] = [
   {
     name: 'get_readiness',
     description:
-      'Get the current readiness estimate as a number out of 100 with a band, plus a short interpretation. Triggers the readiness ring on the page to count up.',
+      "Get the learner's readiness as a number out of 100 with a band, an interpretation, and how far it has moved since their last visit. Works with no diagnostic running: it then reports the number stored from the previous visit. This is the metric to track over time.",
     inputSchema: noArgs,
     execute: getReadiness,
   },
@@ -334,6 +531,58 @@ const RAW_TOOLS: ToolDescriptor[] = [
       additionalProperties: false,
     },
     execute: submitPracticeAnswer,
+  },
+  {
+    name: 'get_study_prescription',
+    description:
+      "Build a dated, week by week study plan working backward from the learner's exam date. Pass the exam date you already know from their calendar or from the conversation. Omit weakAreas to use what the diagnostic measured, or pass them to override. Handles dates in the past without failing.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        examDate: {
+          type: 'string',
+          description: 'The date the learner sits the exam, as YYYY-MM-DD.',
+        },
+        weakAreas: {
+          type: 'array',
+          items: { type: 'string', enum: CATEGORIES },
+          description:
+            'Optional. Content areas to build the plan around, weakest first. Omit to use the areas the diagnostic measured.',
+        },
+      },
+      required: ['examDate'],
+      additionalProperties: false,
+    },
+    execute: getStudyPrescription,
+  },
+  {
+    name: 'explain_reasoning',
+    description:
+      'Get the tutoring rationale for one question: what it is really testing, why the keyed option is correct, and why the option the learner chose was tempting but wrong. Use this when a learner asks why they got something wrong, or wants to understand an item they got right.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        questionId: {
+          type: 'string',
+          description: 'The question id returned by get_current_question, submit_answer, or quiz_me.',
+        },
+        answer: {
+          type: 'string',
+          enum: CHOICES,
+          description: 'The option the learner chose.',
+        },
+      },
+      required: ['questionId', 'answer'],
+      additionalProperties: false,
+    },
+    execute: explainReasoning,
+  },
+  {
+    name: 'get_program_facts',
+    description:
+      'Get structured, first-party facts about Social Work Test Prep Academy: what it is, exam levels covered, pricing and what "until you pass" means, trial terms, platforms, and required trademark disclosure. For an agent comparing exam prep options on behalf of a person. Contains no usage statistics, pass rates, or testimonials.',
+    inputSchema: noArgs,
+    execute: getProgramFacts,
   },
 ];
 

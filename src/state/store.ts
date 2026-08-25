@@ -4,10 +4,13 @@ import type {
   Choice,
   DiagnosticSession,
   PlanStep,
+  Prescription,
   Question,
   Readiness,
+  Reasoning,
   WeakArea,
 } from '../diagnostic/types';
+import type { PreviousVisit } from './persistence';
 
 export interface ActivityEntry {
   id: number;
@@ -43,9 +46,17 @@ export interface AppState {
   weakAreas: WeakArea[];
   plan: PlanStep[];
   practice: PracticeState | null;
+  prescription: Prescription | null;
+  reasoning: Reasoning | null;
   activity: ActivityEntry[];
   /** Name of the tool currently executing, for the "agent is working" affordance. */
   runningTool: string | null;
+  /** True once localStorage has been read. Set even when nothing was stored. */
+  hydrated: boolean;
+  /** What last visit left behind. Frozen for this session so deltas stay honest. */
+  previousVisit: PreviousVisit | null;
+  /** True when what is on screen came from storage rather than this session. */
+  restoredFromLastVisit: boolean;
 }
 
 const initialState: AppState = {
@@ -59,8 +70,13 @@ const initialState: AppState = {
   weakAreas: [],
   plan: [],
   practice: null,
+  prescription: null,
+  reasoning: null,
   activity: [],
   runningTool: null,
+  hydrated: false,
+  previousVisit: null,
+  restoredFromLastVisit: false,
 };
 
 let state: AppState = initialState;
@@ -100,7 +116,13 @@ export const store = {
     emit();
   },
   reset() {
-    state = { ...initialState, agentPresent: state.agentPresent, registeredTools: state.registeredTools };
+    state = {
+      ...initialState,
+      agentPresent: state.agentPresent,
+      registeredTools: state.registeredTools,
+      hydrated: state.hydrated,
+      activity: state.activity,
+    };
     emit();
   },
 };

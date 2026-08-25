@@ -1,12 +1,22 @@
 import { useState } from 'react';
 import type { Category, ExamLevel } from '../diagnostic/types';
 import { CATEGORIES, EXAM_LEVELS } from '../diagnostic/types';
+import { clearStored } from '../state/persistence';
 import { useAppState } from '../state/store';
 import { callTool } from '../webmcp/tools';
 import type { ToolResponse } from '../webmcp/types';
 
 function responseText(res: ToolResponse): string {
   return res.content.map((c) => c.text).join('\n');
+}
+
+/** A sensible default exam date, six weeks out, so the demo needs no typing. */
+function defaultExamDate(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 45);
+  const m = `${d.getMonth() + 1}`.padStart(2, '0');
+  const day = `${d.getDate()}`.padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
 }
 
 /**
@@ -19,12 +29,20 @@ function responseText(res: ToolResponse): string {
  * host during development.
  */
 export function AgentConsole() {
-  const { agentPresent, session, practice, runningTool } = useAppState();
+  const { agentPresent, session, practice, lastResult, previousVisit, runningTool } =
+    useAppState();
   const [examLevel, setExamLevel] = useState<ExamLevel>('LCSW');
   const [category, setCategory] = useState<Category>(CATEGORIES[0]);
+  const [examDate, setExamDate] = useState<string>(defaultExamDate);
   const [transcript, setTranscript] = useState<string>('');
 
   const busy = runningTool !== null;
+  // explain_reasoning needs a question the learner has actually answered.
+  const explainTarget = lastResult
+    ? { questionId: lastResult.questionId, answer: lastResult.choice }
+    : practice?.choice
+      ? { questionId: practice.question.id, answer: practice.choice }
+      : null;
 
   async function run(name: string, args: Record<string, unknown> = {}) {
     const res = await callTool(name, args);
@@ -97,10 +115,15 @@ export function AgentConsole() {
       <div className="console__group">
         <span className="eyebrow">Read the results</span>
         <div className="btn-row">
+          {/*
+            Deliberately reachable with no session when a previous visit is
+            stored: recalling last visit's number is the returning-agent
+            behavior, and demo mode has to be able to show it.
+          */}
           <button
             type="button"
             className="btn"
-            disabled={busy || !session}
+            disabled={busy || (!session && !previousVisit)}
             onClick={() => void run('get_readiness')}
           >
             get_readiness
@@ -158,6 +181,64 @@ export function AgentConsole() {
               practice({choice})
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="console__group">
+        <span className="eyebrow">Coach over time, and evaluate the program</span>
+        <div className="btn-row">
+          <input
+            type="date"
+            className="select"
+            value={examDate}
+            onChange={(e) => setExamDate(e.target.value)}
+            aria-label="Exam date"
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => void run('get_study_prescription', { examDate })}
+          >
+            get_study_prescription
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !explainTarget}
+            onClick={() => explainTarget && void run('explain_reasoning', explainTarget)}
+          >
+            explain_reasoning
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => void run('get_program_facts')}
+          >
+            get_program_facts
+          </button>
+        </div>
+      </div>
+
+      <div className="console__group">
+        <span className="eyebrow">
+          {previousVisit
+            ? `Stored from a previous visit on ${new Date(previousVisit.at).toLocaleDateString()}`
+            : 'Nothing stored from a previous visit yet'}
+        </span>
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              clearStored();
+              window.location.reload();
+            }}
+          >
+            forget me and reload
+          </button>
         </div>
       </div>
 

@@ -5,8 +5,10 @@ import type {
   DiagnosticSession,
   ExamLevel,
   PlanStep,
+  Prescription,
   Question,
   Readiness,
+  Reasoning,
   WeakArea,
 } from './types';
 
@@ -54,4 +56,24 @@ export interface DiagnosticProvider {
     questionId: string,
     choice: Choice,
   ): Promise<{ correct: boolean; correctChoice: Choice; explanation: string }>;
+
+  /**
+   * A dated, week by week plan working backward from an exam date.
+   *
+   * Weak areas are resolved by the caller and passed in, because "which weak
+   * areas" is a client state question (live session, restored from last visit,
+   * or supplied by the agent) while the scheduling math is domain logic.
+   */
+  getStudyPrescription(input: {
+    examDate: string;
+    weakAreas: Category[];
+    /** Injectable for deterministic tests and demos. Defaults to now. */
+    today?: Date;
+  }): Promise<Prescription>;
+
+  /**
+   * Tutoring rationale for one question: why the keyed option holds, and why
+   * the option the learner picked was tempting but wrong.
+   */
+  explainReasoning(questionId: string, answer: Choice): Promise<Reasoning>;
 }
