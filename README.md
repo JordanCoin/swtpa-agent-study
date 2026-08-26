@@ -1,6 +1,6 @@
 # Study With Your Agent
 
-**Live: [swtpa-agent-study.vercel.app](https://swtpa-agent-study.vercel.app)**
+**Live: [swtpa-agent-study.vercel.app](https://agent-study.socialworktestprepacademy.com)**
 
 A social work licensure readiness diagnostic built for two different agents, on
 [WebMCP](https://github.com/webmachinelearning/webmcp).
