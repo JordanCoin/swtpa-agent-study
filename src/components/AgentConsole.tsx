@@ -22,14 +22,14 @@ function defaultExamDate(): string {
 /**
  * Demo mode.
  *
- * WebMCP is experimental, so most browsers today have no document.modelContext
- * and no agent to drive the page. This console fires the exact same tool
+ * WebMCP is experimental, so most browsers today expose modelContext on neither
+ * document nor navigator, and there is no agent to drive the page. This console fires the exact same tool
  * functions by hand, through the same callTool path an agent uses, so the app
  * is fully demonstrable anywhere and so the tools can be exercised without a
  * host during development.
  */
 export function AgentConsole() {
-  const { agentPresent, session, practice, lastResult, previousVisit, runningTool } =
+  const { agentPresent, hostSource, session, practice, lastResult, previousVisit, runningTool } =
     useAppState();
   const [examLevel, setExamLevel] = useState<ExamLevel>('LCSW');
   const [category, setCategory] = useState<Category>(CATEGORIES[0]);
@@ -57,8 +57,8 @@ export function AgentConsole() {
       </div>
       <p className="console__hint">
         {agentPresent
-          ? 'An agent is connected and can call these tools directly. You can also fire them by hand here.'
-          : 'No WebMCP host detected in this browser, so there is no agent to drive the page. These buttons call the exact same tools an agent would, so you can see the whole loop.'}
+          ? `An agent is connected via ${hostSource ?? 'modelContext'} and can call these tools directly. You can also fire them by hand here.`
+          : 'No WebMCP host detected in this browser, on either document.modelContext or navigator.modelContext, so there is no agent to drive the page. These buttons call the exact same tools an agent would, so you can see the whole loop.'}
       </p>
 
       <div className="console__group">

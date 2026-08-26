@@ -9,7 +9,7 @@ Built for the OpenAI WebMCP Challenge (September 2026) by
 [Social Work Test Prep Academy](https://socialworktestprepacademy.com).
 
 Open it in any browser and the Agent Console drives every tool by hand. Open it in a browser that
-exposes `document.modelContext` and your own agent drives them instead.
+exposes `document.modelContext` or `navigator.modelContext` and your own agent drives them instead.
 
 ## Two agents, one page
 
@@ -52,7 +52,7 @@ competitor.
 
 ## Tools published
 
-Registered on load via `document.modelContext.registerTool(...)`. Every tool returns MCP style
+Registered on load via `registerTool(...)` on whichever `modelContext` the host exposes. Every tool returns MCP style
 `{ content: [{ type: 'text', text }] }` prose the agent can speak, plus `structuredContent` it
 can reason over. Every tool also writes to shared app state, so the page reacts while the agent
 works.
@@ -84,10 +84,12 @@ No API keys, no backend, no account. It runs entirely in the browser.
 
 ### With an agent
 
-WebMCP is experimental. Today it needs either a browser that exposes `document.modelContext`
-(ChatGPT's in-app browser, or Chrome behind a flag) or a polyfill. Open the page in one and the
-badge in the header flips to "Agent connected", the tools register, and you can talk to your
-agent: *"start an LCSW diagnostic and walk me through it."*
+WebMCP is experimental, and hosts disagree on where the API lives. ChatGPT's in-app browser is
+described with `document.modelContext`; Chrome 146 Canary and up expose `navigator.modelContext`.
+The page resolves `document.modelContext ?? navigator.modelContext`, so either host works, and
+the badge in the header names the one it found ("Agent connected via navigator.modelContext").
+The tools register, and you can talk to your agent: *"start an LCSW diagnostic and walk me
+through it."*
 
 ### Without an agent (demo mode)
 

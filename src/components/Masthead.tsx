@@ -3,7 +3,7 @@ import { useAppState } from '../state/store';
 import { TOOLS } from '../webmcp/tools';
 
 export function Masthead() {
-  const { agentPresent } = useAppState();
+  const { agentPresent, hostSource } = useAppState();
 
   return (
     <header className="masthead">
@@ -20,7 +20,9 @@ export function Masthead() {
         </div>
         <span className={`status-pill ${agentPresent ? 'status-pill--live' : 'status-pill--demo'}`}>
           <span className={`status-dot ${agentPresent ? 'status-dot--live' : 'status-dot--demo'}`} />
-          {agentPresent ? 'Agent connected' : 'Demo mode, no agent'}
+          {agentPresent
+            ? `Agent connected via ${hostSource ?? 'modelContext'}`
+            : 'Demo mode, no agent'}
         </span>
       </div>
       <div className="masthead__tools">
