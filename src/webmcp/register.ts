@@ -1,6 +1,6 @@
 import { store } from '../state/store';
 import { TOOLS } from './tools';
-import type { RegisteredTool } from './types';
+import { resolveModelContext, type RegisteredTool } from './types';
 
 /**
  * Publish this page's tools to a visiting agent via WebMCP.
@@ -8,7 +8,8 @@ import type { RegisteredTool } from './types';
  * The API is experimental and ships behind a flag or a polyfill, so this does
  * three defensive things:
  *
- * - It checks for document.modelContext instead of assuming it.
+ * - It looks for the host on both spellings, document.modelContext and
+ *   navigator.modelContext (Chrome 146+), instead of assuming either.
  * - It supports both shapes seen in the wild: per tool registerTool(), and the
  *   batch provideContext({ tools }).
  * - It keeps looking for a short while after load, because a host or polyfill
@@ -25,8 +26,9 @@ let registered: RegisteredTool[] = [];
 let stopped = false;
 
 function tryRegister(): boolean {
-  const ctx = document.modelContext;
-  if (!ctx) return false;
+  const host = resolveModelContext();
+  if (!host) return false;
+  const { ctx, source } = host;
 
   if (typeof ctx.registerTool === 'function') {
     const handles: RegisteredTool[] = [];
@@ -42,16 +44,22 @@ function tryRegister(): boolean {
     }
     if (names.length === 0) return false;
     registered = handles;
-    store.set({ agentPresent: true, registeredTools: names });
-    store.logActivity('webmcp', `Registered ${names.length} tools with the agent host`);
+    store.set({ agentPresent: true, registeredTools: names, hostSource: source });
+    console.info(`[webmcp] host found via ${source}, registered ${names.length} tools`);
+    store.logActivity('webmcp', `Registered ${names.length} tools via ${source}`);
     return true;
   }
 
   if (typeof ctx.provideContext === 'function') {
     try {
       ctx.provideContext({ tools: TOOLS });
-      store.set({ agentPresent: true, registeredTools: TOOLS.map((t) => t.name) });
-      store.logActivity('webmcp', `Provided ${TOOLS.length} tools to the agent host`);
+      store.set({
+        agentPresent: true,
+        registeredTools: TOOLS.map((t) => t.name),
+        hostSource: source,
+      });
+      console.info(`[webmcp] host found via ${source}, provided ${TOOLS.length} tools`);
+      store.logActivity('webmcp', `Provided ${TOOLS.length} tools via ${source}`);
       return true;
     } catch (err) {
       console.warn('[webmcp] provideContext failed', err);
@@ -90,4 +98,5 @@ export function unregisterWebMCPTools(): void {
     }
   }
   registered = [];
+  store.set({ agentPresent: false, registeredTools: [], hostSource: null });
 }

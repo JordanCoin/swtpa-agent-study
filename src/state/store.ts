@@ -11,6 +11,7 @@ import type {
   WeakArea,
 } from '../diagnostic/types';
 import type { PreviousVisit } from './persistence';
+import type { ModelContextSource } from '../webmcp/types';
 
 export interface ActivityEntry {
   id: number;
@@ -31,7 +32,9 @@ export interface PracticeState {
 export interface AppState {
   /** True once a WebMCP host has been detected on this page. */
   agentPresent: boolean;
-  /** Names of the tools successfully registered with document.modelContext. */
+  /** Which global the host was found on, so the page can say which spelling won. */
+  hostSource: ModelContextSource | null;
+  /** Names of the tools successfully registered with the host's modelContext. */
   registeredTools: string[];
   session: DiagnosticSession | null;
   /** The question awaiting an answer. */
@@ -61,6 +64,7 @@ export interface AppState {
 
 const initialState: AppState = {
   agentPresent: false,
+  hostSource: null,
   registeredTools: [],
   session: null,
   question: null,
@@ -119,6 +123,7 @@ export const store = {
     state = {
       ...initialState,
       agentPresent: state.agentPresent,
+      hostSource: state.hostSource,
       registeredTools: state.registeredTools,
       hydrated: state.hydrated,
       activity: state.activity,
